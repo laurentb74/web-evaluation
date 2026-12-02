@@ -1,0 +1,18 @@
+# Variables d'environnement locales (contient TRAINER_PASSWORD)
+.env
+
+# Bases de données SQLite
+*.sqlite
+*.sqlite-*
+*.db*
+
+# Données persistantes (conserve uniquement data/.gitkeep)
+data/*
+!data/.gitkeep
+
+# Dossier agent local
+.agent/
+
+# Fichiers systèmes et éditeurs
+.DS_Store
+Thumbs.db
