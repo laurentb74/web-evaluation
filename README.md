@@ -94,12 +94,33 @@ server {
 ### CSV (`;` UTF-8)
 En-tête attendu :
 ```csv
-type;question;options;correct;points
+type;question;options;correct;points;image;time_limit
 ```
 - `single` : options séparées par `|`, numéro attendu à partir de `1` (ex. `2`).
 - `multiple` : options séparées par `|`, numéros attendus séparés par `|` à partir de `1` (ex. `1|3`).
 - `text` : colonne `options` vide, écritures acceptées séparées par `|` (ex. `Le monde|Journal Le monde`). Les accents, majuscules et espaces superflus sont automatiquement ignorés via `normalizeTextAnswer()`.
-- `points` : nombre positif (accepte `.` ou `,`, ex. `1,5`). Valeur par défaut : `1`.
+- `points` *(optionnel)* : nombre positif (accepte `.` ou `,`, ex. `1,5`). Valeur par défaut : `1`.
+- `image` *(optionnel)* : nom du fichier image associé (ex. `exemple.jpg`), à sélectionner dans le champ *Images associées* lors de l'import.
+- `time_limit` *(optionnel)* : durée maximale de la question en secondes (ex. `45`). Vide ou `0` = sans limite.
+
+### JSON
+Vous pouvez également définir une durée globale (en secondes) à la racine et/ou `image` et `time_limit` sur chaque question :
+```json
+{
+  "time_limit": 900,
+  "questions": [
+    {
+      "type": "single",
+      "question": "Quel élément est entouré sur le schéma ?",
+      "image": "exemple.jpg",
+      "time_limit": 60,
+      "options": ["Option A", "Option B"],
+      "correct": 1,
+      "points": 2
+    }
+  ]
+}
+```
 
 ---
 

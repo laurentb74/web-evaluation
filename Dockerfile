@@ -30,7 +30,8 @@ RUN printf '%s\n' \
     'display_errors = Off' \
     'log_errors = On' \
     'upload_max_filesize = 10M' \
-    'post_max_size = 12M' \
+    'post_max_size = 32M' \
+    'max_file_uploads = 100' \
     'max_execution_time = 30' \
     'memory_limit = 128M' \
     'session.use_strict_mode = 1' \
@@ -46,7 +47,7 @@ WORKDIR /var/www/html
 
 # Entrypoint minimaliste (écrit en LF directement pour éviter tout souci Windows CRLF)
 # Garantit que le volume persistant /var/www/html/data est accessible en écriture par www-data (UID 82)
-RUN printf '#!/bin/sh\nset -e\nmkdir -p /var/www/html/data/imports\nchown -R www-data:www-data /var/www/html/data\nchmod -R 775 /var/www/html/data\nexec docker-php-entrypoint "$@"\n' \
+RUN printf '#!/bin/sh\nset -e\nmkdir -p /var/www/html/data/imports /var/www/html/data/images\nchown -R www-data:www-data /var/www/html/data\nchmod -R 775 /var/www/html/data\nexec docker-php-entrypoint "$@"\n' \
     > /usr/local/bin/app-entrypoint.sh \
     && chmod +x /usr/local/bin/app-entrypoint.sh
 

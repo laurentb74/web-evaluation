@@ -1,6 +1,9 @@
 # Variables d'environnement locales (contient TRAINER_PASSWORD)
 .env
 
+# Docker compose supplémentaire spécifique ma configuration locale
+docker-compose.override.yml
+
 # Bases de données SQLite
 *.sqlite
 *.sqlite-*

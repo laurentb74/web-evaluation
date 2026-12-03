@@ -30,7 +30,7 @@ services:
       - php
     ports:
       # Écoute sur localhost par défaut pour être exposé via le reverse proxy HTTPS de la VM
-      - "${APP_BIND_IP:-127.0.0.1}:${APP_PORT:-8080}:80"
+      - "${APP_BIND_IP:-127.0.0.1}:${APP_PORT:-7777}:80"
     volumes:
       # Seul public/ est monté dans Nginx (src/ et data/ restent totalement inaccessibles via HTTP)
       - ./public:/var/www/html/public:ro

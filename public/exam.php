@@ -121,9 +121,10 @@ if ($session !== null) {
                     }
 
                     $studentKey = bin2hex(random_bytes(16));
+                    $startedAtMs = nowMs();
                     $ins = $pdo->prepare(
-                        "INSERT INTO attempts (session_id, student_key, identity_hash, last_name, first_name, question_order_json, option_orders_json, status, started_at)
-                         VALUES (:sid, :skey, :ihash, :lname, :fname, :qorder, :oorder, 'in_progress', :started)"
+                        "INSERT INTO attempts (session_id, student_key, identity_hash, last_name, first_name, question_order_json, option_orders_json, status, started_at, started_at_ms)
+                         VALUES (:sid, :skey, :ihash, :lname, :fname, :qorder, :oorder, 'in_progress', :started, :started_ms)"
                     );
                     $ins->execute([
                         ':sid' => (int) $session['id'],
@@ -134,6 +135,7 @@ if ($session !== null) {
                         ':qorder' => json_encode($questionOrder),
                         ':oorder' => json_encode($optionOrders),
                         ':started' => nowIso(),
+                        ':started_ms' => $startedAtMs,
                     ]);
 
                     storeAttemptKey($session['code'], $studentKey);
@@ -156,7 +158,7 @@ if ($session !== null && $attempt !== null && $attempt['status'] === 'in_progres
     // Si l'élève a rechargé la page alors qu'une sortie d'onglet était ouverte > grace_ms, on la clôture/qualifie
     finalizeUnclosedLeaveEvents($pdo, (int) $attempt['id'], $session, nowMs());
 
-    $qStmt = $pdo->prepare('SELECT id, position, type, prompt, options_json FROM questions WHERE session_id = :sid');
+    $qStmt = $pdo->prepare('SELECT id, position, type, prompt, options_json, image_filename, time_limit_sec FROM questions WHERE session_id = :sid');
     $qStmt->execute([':sid' => (int) $session['id']]);
     $allQuestions = $qStmt->fetchAll();
 
@@ -277,6 +279,18 @@ $penaltyMode = $session !== null ? (string) $session['penalty_mode'] : 'question
         </div>
       <?php endif; ?>
 
+      <?php if ($session['global_time_limit_sec'] !== null && (int) $session['global_time_limit_sec'] > 0): ?>
+        <?php
+          $gSec = (int) $session['global_time_limit_sec'];
+          $gMin = intdiv($gSec, 60);
+          $gRem = $gSec % 60;
+          $gLabel = $gMin > 0 ? ($gRem > 0 ? "{$gMin} min {$gRem} s" : "{$gMin} min") : "{$gSec} s";
+        ?>
+        <div class="alert alert-info">
+          <strong>Durée limitée :</strong> vous disposez de <strong><?= e($gLabel) ?></strong> pour réaliser l'ensemble de l'évaluation.
+        </div>
+      <?php endif; ?>
+
       <?php if ($pageError !== ''): ?>
         <div class="alert alert-danger" role="alert"><?= e($pageError) ?></div>
       <?php endif; ?>
@@ -305,7 +319,12 @@ $penaltyMode = $session !== null ? (string) $session['penalty_mode'] : 'question
     <div class="exam-topbar-inner">
       <div class="exam-meta-row">
         <strong><?= e($attempt['first_name'] . ' ' . $attempt['last_name']) ?></strong>
-        <span id="progress-text" class="badge badge-blue">Question 1 / <?= count($orderedQuestions) ?></span>
+        <div class="exam-badges-row">
+          <?php if ($session['global_time_limit_sec'] !== null && (int) $session['global_time_limit_sec'] > 0): ?>
+            <span id="global-timer-badge" class="badge badge-blue timer-badge" aria-live="polite">--:--</span>
+          <?php endif; ?>
+          <span id="progress-text" class="badge badge-blue">Question 1 / <?= count($orderedQuestions) ?></span>
+        </div>
       </div>
       <div class="progress-track" aria-hidden="true">
         <div id="progress-fill" class="progress-fill"></div>
@@ -333,20 +352,40 @@ $penaltyMode = $session !== null ? (string) $session['penalty_mode'] : 'question
                 $options = [];
             }
             $orderForQ = $optionOrders[(string) $qid] ?? range(1, count($options));
+            $qTimeLimit = $q['time_limit_sec'] !== null ? (int) $q['time_limit_sec'] : 0;
+            $qImage = isset($q['image_filename']) && $q['image_filename'] !== null ? (string) $q['image_filename'] : '';
           ?>
           <section
             class="card question-card<?= $idx === 0 ? ' is-active' : '' ?>"
             data-question-id="<?= $qid ?>"
             data-question-type="<?= e($qType) ?>"
+            data-time-limit-sec="<?= $qTimeLimit ?>"
           >
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
               <span class="badge badge-gray">Question <?= $idx + 1 ?> sur <?= count($orderedQuestions) ?></span>
-              <span class="muted" style="font-size:0.84rem;">
-                <?= $qType === 'single' ? '1 réponse attendue' : ($qType === 'multiple' ? 'Plusieurs réponses possibles' : 'Réponse texte') ?>
-              </span>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <?php if ($qTimeLimit > 0): ?>
+                  <span class="badge badge-blue timer-badge question-timer-badge" data-qid="<?= $qid ?>" aria-live="polite">--:--</span>
+                <?php endif; ?>
+                <span class="muted" style="font-size:0.84rem;">
+                  <?= $qType === 'single' ? '1 réponse attendue' : ($qType === 'multiple' ? 'Plusieurs réponses possibles' : 'Réponse texte') ?>
+                </span>
+              </div>
             </div>
 
             <div class="question-prompt no-select"><?= e($q['prompt']) ?></div>
+
+            <?php if ($qImage !== ''): ?>
+              <div class="question-image-wrap">
+                <img
+                  src="/image.php?session=<?= e(rawurlencode($session['code'])) ?>&amp;file=<?= e(rawurlencode($qImage)) ?>"
+                  alt="Illustration de la question <?= $idx + 1 ?>"
+                  class="question-image-thumb"
+                  loading="lazy"
+                >
+                <span class="question-image-hint">Cliquez sur l'image pour l'agrandir</span>
+              </div>
+            <?php endif; ?>
 
             <?php if ($qType === 'single' || $qType === 'multiple'): ?>
               <div class="option-list no-select">
@@ -400,12 +439,31 @@ $penaltyMode = $session !== null ? (string) $session['penalty_mode'] : 'question
       <p class="muted">
         Votre évaluation pour la session <strong><?= e($session['title']) ?></strong> a bien été envoyée le <span id="confirmation-time"></span>.
       </p>
+      <p id="confirmation-reason" class="muted hidden" style="margin-top: 8px;"></p>
       <p class="muted" style="margin-top: 14px;">
         Vous pouvez maintenant fermer cette page.
       </p>
     </section>
   </main>
 
+  <div id="image-lightbox" class="image-lightbox hidden" role="dialog" aria-modal="true" aria-label="Image agrandie">
+    <img id="image-lightbox-img" src="" alt="Illustration agrandie">
+    <span class="image-lightbox-hint">Cliquez sur l'image pour réduire et revenir à la question</span>
+  </div>
+
+  <?php
+    $questionTimeLimits = [];
+    foreach ($orderedQuestions as $q) {
+        if ($q['time_limit_sec'] !== null && (int) $q['time_limit_sec'] > 0) {
+            $questionTimeLimits[(string) $q['id']] = (int) $q['time_limit_sec'];
+        }
+    }
+    $attemptStartedMs = (int) ($attempt['started_at_ms'] ?? 0);
+    if ($attemptStartedMs <= 0) {
+        $parsedStart = strtotime((string) $attempt['started_at']);
+        $attemptStartedMs = $parsedStart !== false ? $parsedStart * 1000 : nowMs();
+    }
+  ?>
   <script id="exam-config" type="application/json"><?= json_encode([
       'sessionCode' => $session['code'],
       'studentKey' => $attempt['student_key'],
@@ -413,6 +471,10 @@ $penaltyMode = $session !== null ? (string) $session['penalty_mode'] : 'question
       'graceMs' => (int) $session['grace_ms'],
       'questionIds' => array_map(static fn($q) => (int) $q['id'], $orderedQuestions),
       'initialFlaggedQuestionIds' => $initialFlaggedQids,
+      'globalTimeLimitSec' => $session['global_time_limit_sec'] !== null ? (int) $session['global_time_limit_sec'] : null,
+      'startedAtMs' => $attemptStartedMs,
+      'serverNowMs' => nowMs(),
+      'questionTimeLimits' => $questionTimeLimits,
       'logUrl' => '/api/log_event.php',
       'submitUrl' => '/api/submit_exam.php',
   ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?></script>

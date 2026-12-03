@@ -35,6 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $penaltyMode = (string) ($_POST['penalty_mode'] ?? 'question_zero');
             $rawScale = str_replace(',', '.', trim((string) ($_POST['target_scale'] ?? '')));
             $rawGraceMs = trim((string) ($_POST['grace_ms'] ?? (string) defaultGraceMs()));
+            $rawGlobalMin = str_replace(',', '.', trim((string) ($_POST['global_time_limit_min'] ?? '')));
             $shuffleQuestions = isset($_POST['shuffle_questions']) ? 1 : 0;
             $shuffleOptions = isset($_POST['shuffle_options']) ? 1 : 0;
 
@@ -56,6 +57,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $graceMs = ctype_digit($rawGraceMs) ? (int) $rawGraceMs : defaultGraceMs();
                 $graceMs = max(0, min($graceMs, 30000));
+
+                $formGlobalTimeSec = null;
+                if ($rawGlobalMin !== '' && $rawGlobalMin !== '0') {
+                    if (!is_numeric($rawGlobalMin) || (float) $rawGlobalMin <= 0 || (float) $rawGlobalMin > 1440) {
+                        throw new InvalidArgumentException('La durée globale doit être un nombre de minutes positif (max 1440 min).');
+                    }
+                    $formGlobalTimeSec = (int) round((float) $rawGlobalMin * 60);
+                }
 
                 $code = $rawCode !== '' ? sanitizeSessionCode($rawCode) : generateUniqueSessionCode($pdo);
                 if (strlen($code) < 3) {
@@ -79,19 +88,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new InvalidArgumentException('Le fichier envoyé est vide ou illisible.');
                 }
 
-                $parsedQuestions = parseQuestionsFile($rawContent, $origFilename);
+                $package = parseQuestionsPackage($rawContent, $origFilename);
+                $parsedQuestions = $package['questions'];
+                $globalTimeLimitSec = $formGlobalTimeSec ?? $package['global_time_limit_sec'];
+
+                $uploadedImages = collectUploadedImages($_FILES['question_images'] ?? null);
+                foreach ($parsedQuestions as $idx => $q) {
+                    if ($q['image'] !== null) {
+                        $lookup = strtolower($q['image']);
+                        if (!isset($uploadedImages[$lookup])) {
+                            throw new InvalidArgumentException(
+                                'Question #' . ($idx + 1) . ' : l\'image « ' . $q['image'] . ' » est référencée dans le fichier mais n\'a pas été sélectionnée dans les images associées.'
+                            );
+                        }
+                        $parsedQuestions[$idx]['image'] = $uploadedImages[$lookup]['name'];
+                    }
+                }
 
                 // Archivage du fichier source dans data/imports/ pour traçabilité
                 $ext = strtolower(pathinfo($origFilename, PATHINFO_EXTENSION));
                 $archiveName = $code . '_' . date('Ymd_His') . '.' . preg_replace('/[^a-z0-9]/', '', $ext);
                 @file_put_contents(IMPORTS_DIR . '/' . $archiveName, $rawContent);
 
+                // Stockage des images associées dans data/images/<CODE>/
+                if (count($uploadedImages) > 0) {
+                    $sessImgDir = IMAGES_DIR . '/' . $code;
+                    if (!is_dir($sessImgDir) && !mkdir($sessImgDir, 0775, true) && !is_dir($sessImgDir)) {
+                        throw new RuntimeException('Impossible de créer le répertoire des images de la session.');
+                    }
+                    foreach ($uploadedImages as $imgInfo) {
+                        $dest = $sessImgDir . '/' . $imgInfo['name'];
+                        if (!move_uploaded_file($imgInfo['tmp'], $dest) && !copy($imgInfo['tmp'], $dest)) {
+                            deleteSessionImagesDir($code);
+                            throw new RuntimeException('Impossible d\'enregistrer l\'image « ' . $imgInfo['name'] . ' ».');
+                        }
+                    }
+                }
+
                 $pdo->exec('BEGIN IMMEDIATE');
                 $inTx = true;
                 try {
                     $insSess = $pdo->prepare(
-                        'INSERT INTO sessions (code, title, penalty_mode, target_scale, grace_ms, shuffle_questions, shuffle_options, is_active, source_filename, created_at)
-                         VALUES (:code, :title, :penalty_mode, :target_scale, :grace_ms, :shuffle_q, :shuffle_o, 1, :source_file, :created_at)'
+                        'INSERT INTO sessions (code, title, penalty_mode, target_scale, grace_ms, shuffle_questions, shuffle_options, global_time_limit_sec, is_active, source_filename, created_at)
+                         VALUES (:code, :title, :penalty_mode, :target_scale, :grace_ms, :shuffle_q, :shuffle_o, :global_time, 1, :source_file, :created_at)'
                     );
                     $insSess->execute([
                         ':code' => $code,
@@ -101,14 +140,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':grace_ms' => $graceMs,
                         ':shuffle_q' => $shuffleQuestions,
                         ':shuffle_o' => $shuffleOptions,
+                        ':global_time' => $globalTimeLimitSec,
                         ':source_file' => $origFilename,
                         ':created_at' => nowIso(),
                     ]);
                     $sessionId = (int) $pdo->lastInsertId();
 
                     $insQ = $pdo->prepare(
-                        'INSERT INTO questions (session_id, position, type, prompt, options_json, correct_json, points)
-                         VALUES (:sid, :pos, :type, :prompt, :opts, :correct, :pts)'
+                        'INSERT INTO questions (session_id, position, type, prompt, options_json, correct_json, points, image_filename, time_limit_sec)
+                         VALUES (:sid, :pos, :type, :prompt, :opts, :correct, :pts, :img, :tlim)'
                     );
                     foreach ($parsedQuestions as $q) {
                         $insQ->execute([
@@ -119,6 +159,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':opts' => json_encode($q['options'], JSON_UNESCAPED_UNICODE),
                             ':correct' => json_encode($q['correct'], JSON_UNESCAPED_UNICODE),
                             ':pts' => $q['points'],
+                            ':img' => $q['image'],
+                            ':tlim' => $q['time_limit_sec'],
                         ]);
                     }
                     $pdo->exec('COMMIT');
@@ -130,6 +172,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         } catch (Throwable) {
                         }
                     }
+                    deleteSessionImagesDir($code);
                     throw $e;
                 }
 
@@ -158,6 +201,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($sessCode !== '') {
                 $del = $pdo->prepare('DELETE FROM sessions WHERE code = :code');
                 $del->execute([':code' => $sessCode]);
+                deleteSessionImagesDir($sessCode);
             }
             header('Location: /trainer/import.php?msg=session_purged');
             exit;
@@ -209,6 +253,85 @@ function penaltyLabel(string $mode): string
         'none' => 'Désactivé',
         default => $mode,
     };
+}
+
+function formatDurationLabel(?int $seconds): string
+{
+    if ($seconds === null || $seconds <= 0) {
+        return 'Sans limite';
+    }
+    $mins = intdiv($seconds, 60);
+    $secs = $seconds % 60;
+    if ($mins > 0 && $secs > 0) {
+        return $mins . ' min ' . $secs . ' s';
+    }
+    if ($mins > 0) {
+        return $mins . ' min';
+    }
+    return $secs . ' s';
+}
+
+/**
+ * Valide et indexe les images uploadées dans $_FILES['question_images'].
+ *
+ * @return array<string, array{name:string,tmp:string}>
+ */
+function collectUploadedImages(mixed $filesInput): array
+{
+    if (!is_array($filesInput) || !isset($filesInput['name']) || !is_array($filesInput['name'])) {
+        return [];
+    }
+
+    $result = [];
+    $count = count($filesInput['name']);
+    for ($i = 0; $i < $count; $i++) {
+        $err = (int) ($filesInput['error'][$i] ?? UPLOAD_ERR_NO_FILE);
+        if ($err === UPLOAD_ERR_NO_FILE) {
+            continue;
+        }
+        $rawName = basename(str_replace('\\', '/', (string) ($filesInput['name'][$i] ?? '')));
+        if ($err !== UPLOAD_ERR_OK) {
+            throw new InvalidArgumentException("Erreur lors du téléversement de l'image « {$rawName} » (code {$err}).");
+        }
+        $ext = strtolower(pathinfo($rawName, PATHINFO_EXTENSION));
+        if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true)) {
+            throw new InvalidArgumentException("Image « {$rawName} » : format non supporté (jpg, jpeg, png, gif, webp).");
+        }
+        $tmpPath = (string) ($filesInput['tmp_name'][$i] ?? '');
+        if ($tmpPath === '' || @getimagesize($tmpPath) === false) {
+            throw new InvalidArgumentException("Le fichier « {$rawName} » n'est pas une image valide.");
+        }
+        $result[strtolower($rawName)] = [
+            'name' => $rawName,
+            'tmp' => $tmpPath,
+        ];
+    }
+
+    return $result;
+}
+
+/**
+ * Supprime le dossier d'images d'une session lors de la purge RGPD.
+ */
+function deleteSessionImagesDir(string $sessionCode): void
+{
+    if ($sessionCode === '') {
+        return;
+    }
+    $dir = IMAGES_DIR . '/' . $sessionCode;
+    if (!is_dir($dir)) {
+        return;
+    }
+    $items = @scandir($dir);
+    if (is_array($items)) {
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            @unlink($dir . '/' . $item);
+        }
+    }
+    @rmdir($dir);
 }
 ?>
 <!DOCTYPE html>
@@ -295,6 +418,12 @@ function penaltyLabel(string $mode): string
           </div>
 
           <div class="form-group">
+            <label class="form-label" for="global_time_limit_min">Durée globale du questionnaire (minutes, optionnel)</label>
+            <input class="input" type="text" id="global_time_limit_min" name="global_time_limit_min" placeholder="Vide = sans limite de temps (ex : 15)" value="<?= e($_POST['global_time_limit_min'] ?? '') ?>">
+            <span class="form-hint">Laissez vide pour aucune limite globale (ou définissez <code>time_limit</code> en secondes dans le JSON).</span>
+          </div>
+
+          <div class="form-group">
             <label class="checkbox-row">
               <input type="checkbox" name="shuffle_questions" value="1" <?= isset($_POST['shuffle_questions']) ? 'checked' : '' ?>>
               <span>Mélanger l'ordre des questions pour chaque élève</span>
@@ -309,7 +438,15 @@ function penaltyLabel(string $mode): string
             <label class="form-label" for="questions_file">Fichier de questions (.csv ou .json) *</label>
             <input class="input" type="file" id="questions_file" name="questions_file" accept=".csv,.json,.txt" required style="padding-top: 9px;">
             <span class="form-hint">
-              CSV attendu : <code>type;question;options;correct;points</code> (choix/réponses multiples séparés par <code>|</code>, numérotation à partir de <code>1</code>).
+              CSV attendu : <code>type;question;options;correct;points;image;time_limit</code> (colonnes <code>points</code>, <code>image</code> et <code>time_limit</code> en secondes optionnelles).
+            </span>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="question_images">Images associées aux questions (optionnel, sélection multiple)</label>
+            <input class="input" type="file" id="question_images" name="question_images[]" multiple accept="image/jpeg,image/png,image/gif,image/webp,.jpg,.jpeg,.png,.gif,.webp" style="padding-top: 9px;">
+            <span class="form-hint">
+              Sélectionnez en même temps toutes les images référencées dans votre CSV/JSON (ex : <code>exemple.jpg</code>).
             </span>
           </div>
 
@@ -356,6 +493,7 @@ function penaltyLabel(string $mode): string
             <?php endif; ?>
             &bull; Anti-triche : <?= e(penaltyLabel((string) $selectedSession['penalty_mode'])) ?>
             (tolérance <?= (int) $selectedSession['grace_ms'] ?> ms)
+            &bull; Durée globale : <?= e(formatDurationLabel($selectedSession['global_time_limit_sec'] !== null ? (int) $selectedSession['global_time_limit_sec'] : null)) ?>
           </p>
         <?php else: ?>
           <h2 class="card-title">QR Code d'évaluation</h2>
@@ -402,6 +540,9 @@ function penaltyLabel(string $mode): string
                     <?= (int) $s['question_count'] ?> Q / <?= e(formatScore((float) $s['total_points'])) ?> pts
                     <?php if ($s['target_scale'] !== null): ?>
                       <br><span class="muted" style="font-size:0.8rem;">Sur /<?= e(formatScore((float) $s['target_scale'])) ?></span>
+                    <?php endif; ?>
+                    <?php if ($s['global_time_limit_sec'] !== null): ?>
+                      <br><span class="muted" style="font-size:0.8rem;">Chrono : <?= e(formatDurationLabel((int) $s['global_time_limit_sec'])) ?></span>
                     <?php endif; ?>
                   </td>
                   <td>

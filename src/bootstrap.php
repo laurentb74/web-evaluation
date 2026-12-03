@@ -9,6 +9,7 @@ declare(strict_types=1);
 define('APP_ROOT', dirname(__DIR__));
 define('DATA_DIR', APP_ROOT . '/data');
 define('IMPORTS_DIR', DATA_DIR . '/imports');
+define('IMAGES_DIR', DATA_DIR . '/images');
 define('DB_PATH', DATA_DIR . '/eval.sqlite');
 define('DEFAULT_TRAINER_PASSWORD', 'ChangeMe-Formateur-2026!');
 

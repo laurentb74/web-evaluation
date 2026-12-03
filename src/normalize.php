@@ -135,9 +135,58 @@ function parseQuestionPoints(string|int|float|null $rawPoints, string $contextLa
 }
 
 /**
+ * Nettoie et valide un nom de fichier image associé à une question.
+ */
+function sanitizeImageFilename(mixed $rawImage, string $contextLabel): ?string
+{
+    if ($rawImage === null) {
+        return null;
+    }
+    $trimmed = trim((string) $rawImage);
+    if ($trimmed === '') {
+        return null;
+    }
+
+    $normalized = str_replace('\\', '/', $trimmed);
+    $filename = basename($normalized);
+    if ($filename === '' || $filename === '.' || $filename === '..') {
+        throw new InvalidArgumentException("{$contextLabel} : nom de fichier image invalide.");
+    }
+
+    $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+    if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true)) {
+        throw new InvalidArgumentException("{$contextLabel} : format d'image « {$filename} » non supporté (attendu : jpg, jpeg, png, gif, webp).");
+    }
+
+    return $filename;
+}
+
+/**
+ * Parse une durée limite en secondes (vide ou 0 = sans limite).
+ */
+function parseTimeLimitSec(string|int|float|null $rawTime, string $contextLabel): ?int
+{
+    if ($rawTime === null) {
+        return null;
+    }
+    $clean = str_replace(',', '.', trim((string) $rawTime));
+    if ($clean === '' || $clean === '0') {
+        return null;
+    }
+    if (!is_numeric($clean)) {
+        throw new InvalidArgumentException("{$contextLabel} : durée « {$rawTime} » invalide (nombre entier de secondes attendu).");
+    }
+    $seconds = (int) round((float) $clean);
+    if ($seconds < 0 || $seconds > 86400) {
+        throw new InvalidArgumentException("{$contextLabel} : la durée doit être comprise entre 1 et 86400 secondes.");
+    }
+    return $seconds === 0 ? null : $seconds;
+}
+
+/**
  * Valide et normalise une question individuelle issue d'un CSV ou d'un JSON.
  *
- * @return array{position:int,type:string,prompt:string,options:array<int,string>,correct:mixed,points:float}
+ * @return array{position:int,type:string,prompt:string,options:array<int,string>,correct:mixed,points:float,image:?string,time_limit_sec:?int}
  */
 function buildValidatedQuestion(
     int $position,
@@ -146,7 +195,9 @@ function buildValidatedQuestion(
     array|string|null $rawOptions,
     mixed $rawCorrect,
     string|int|float|null $rawPoints,
-    string $contextLabel
+    string $contextLabel,
+    mixed $rawImage = null,
+    string|int|float|null $rawTimeLimit = null
 ): array {
     $type = strtolower(trim($rawType));
     if (!in_array($type, ['single', 'multiple', 'text'], true)) {
@@ -159,6 +210,8 @@ function buildValidatedQuestion(
     }
 
     $points = parseQuestionPoints($rawPoints, $contextLabel);
+    $imageFilename = sanitizeImageFilename($rawImage, $contextLabel);
+    $timeLimitSec = parseTimeLimitSec($rawTimeLimit, $contextLabel);
 
     if ($type === 'text') {
         $acceptedRaw = [];
@@ -204,6 +257,8 @@ function buildValidatedQuestion(
                 'normalized' => $normalizedList,
             ],
             'points' => $points,
+            'image' => $imageFilename,
+            'time_limit_sec' => $timeLimitSec,
         ];
     }
 
@@ -277,6 +332,8 @@ function buildValidatedQuestion(
         'options' => $options,
         'correct' => $indices,
         'points' => $points,
+        'image' => $imageFilename,
+        'time_limit_sec' => $timeLimitSec,
     ];
 }
 
@@ -299,7 +356,15 @@ function parseCsvQuestions(string $rawContent): array
     $questions = [];
     $lineNo = 0;
     $headerChecked = false;
-    $colMap = ['type' => 0, 'question' => 1, 'options' => 2, 'correct' => 3, 'points' => 4];
+    $colMap = [
+        'type' => 0,
+        'question' => 1,
+        'options' => 2,
+        'correct' => 3,
+        'points' => 4,
+        'image' => 5,
+        'time_limit' => 6,
+    ];
 
     while (($row = fgetcsv($stream, 0, ';', '"', '')) !== false) {
         $lineNo++;
@@ -318,23 +383,23 @@ function parseCsvQuestions(string $rawContent): array
                     throw new InvalidArgumentException('Le fichier CSV doit utiliser le point-virgule (;) comme séparateur (colonnes : type;question;options;correct;points).');
                 }
                 $normalizedHeaders = array_map(static fn($h) => strtolower(trim((string) $h)), $row);
-                $idxType = array_search('type', $normalizedHeaders, true);
-                $idxQuestion = array_search('question', $normalizedHeaders, true);
-                if ($idxQuestion === false) {
-                    $idxQuestion = array_search('prompt', $normalizedHeaders, true);
-                }
-                if ($idxQuestion === false) {
-                    $idxQuestion = array_search('intitule', $normalizedHeaders, true);
-                }
-                $idxOptions = array_search('options', $normalizedHeaders, true);
-                $idxCorrect = array_search('correct', $normalizedHeaders, true);
-                if ($idxCorrect === false) {
-                    $idxCorrect = array_search('reponse', $normalizedHeaders, true);
-                }
-                $idxPoints = array_search('points', $normalizedHeaders, true);
-                if ($idxPoints === false) {
-                    $idxPoints = array_search('bareme', $normalizedHeaders, true);
-                }
+                $findCol = static function (array $aliases) use ($normalizedHeaders): int|false {
+                    foreach ($aliases as $alias) {
+                        $idx = array_search($alias, $normalizedHeaders, true);
+                        if ($idx !== false) {
+                            return $idx;
+                        }
+                    }
+                    return false;
+                };
+
+                $idxType = $findCol(['type']);
+                $idxQuestion = $findCol(['question', 'prompt', 'intitule']);
+                $idxOptions = $findCol(['options']);
+                $idxCorrect = $findCol(['correct', 'reponse']);
+                $idxPoints = $findCol(['points', 'bareme']);
+                $idxImage = $findCol(['image', 'img', 'photo', 'media', 'fichier_image']);
+                $idxTime = $findCol(['time_limit', 'time_limit_sec', 'temps', 'duree', 'duration', 'timing', 'chrono']);
 
                 if ($idxType !== false && $idxQuestion !== false && $idxOptions !== false && $idxCorrect !== false) {
                     $colMap = [
@@ -342,7 +407,9 @@ function parseCsvQuestions(string $rawContent): array
                         'question' => $idxQuestion,
                         'options' => $idxOptions,
                         'correct' => $idxCorrect,
-                        'points' => $idxPoints !== false ? $idxPoints : 4,
+                        'points' => $idxPoints !== false ? $idxPoints : -1,
+                        'image' => $idxImage !== false ? $idxImage : -1,
+                        'time_limit' => $idxTime !== false ? $idxTime : -1,
                     ];
                 }
                 continue;
@@ -355,14 +422,20 @@ function parseCsvQuestions(string $rawContent): array
         }
 
         $position = count($questions) + 1;
+        $rawPts = ($colMap['points'] >= 0) ? ($row[$colMap['points']] ?? null) : null;
+        $rawImg = ($colMap['image'] >= 0) ? ($row[$colMap['image']] ?? null) : null;
+        $rawTime = ($colMap['time_limit'] >= 0) ? ($row[$colMap['time_limit']] ?? null) : null;
+
         $questions[] = buildValidatedQuestion(
             $position,
             (string) ($row[$colMap['type']] ?? ''),
             (string) ($row[$colMap['question']] ?? ''),
             (string) ($row[$colMap['options']] ?? ''),
             (string) ($row[$colMap['correct']] ?? ''),
-            $row[$colMap['points']] ?? null,
-            "CSV ligne {$lineNo}"
+            $rawPts,
+            "CSV ligne {$lineNo}",
+            $rawImg,
+            $rawTime
         );
     }
 
@@ -378,9 +451,9 @@ function parseCsvQuestions(string $rawContent): array
 /**
  * Parse un fichier JSON contenant un tableau de questions ou {"questions": [...]}.
  *
- * @return array<int, array{position:int,type:string,prompt:string,options:array<int,string>,correct:mixed,points:float}>
+ * @return array{questions:array<int, array<string, mixed>>, global_time_limit_sec:?int}
  */
-function parseJsonQuestions(string $rawContent): array
+function parseJsonPackage(string $rawContent): array
 {
     $content = normalizeImportedEncoding($rawContent);
     $decoded = json_decode($content, true);
@@ -388,9 +461,21 @@ function parseJsonQuestions(string $rawContent): array
         throw new InvalidArgumentException('Le fichier JSON est invalide : ' . json_last_error_msg());
     }
 
-    $items = array_is_list($decoded) ? $decoded : ($decoded['questions'] ?? null);
+    $isList = array_is_list($decoded);
+    $items = $isList ? $decoded : ($decoded['questions'] ?? null);
     if (!is_array($items) || count($items) === 0) {
         throw new InvalidArgumentException('Le JSON doit contenir une liste non vide de questions ou une clé "questions".');
+    }
+
+    $globalTimeLimitSec = null;
+    if (!$isList) {
+        $rawGlobalTime = $decoded['global_time_limit_sec']
+            ?? ($decoded['global_time_limit']
+            ?? ($decoded['time_limit_sec']
+            ?? ($decoded['time_limit']
+            ?? ($decoded['duration_sec']
+            ?? ($decoded['duration'] ?? null)))));
+        $globalTimeLimitSec = parseTimeLimitSec($rawGlobalTime, 'JSON durée globale');
     }
 
     $questions = [];
@@ -400,6 +485,13 @@ function parseJsonQuestions(string $rawContent): array
         }
         $position = count($questions) + 1;
         $prompt = (string) ($item['question'] ?? ($item['prompt'] ?? ''));
+        $rawImage = $item['image'] ?? ($item['img'] ?? ($item['media'] ?? null));
+        $rawTime = $item['time_limit_sec']
+            ?? ($item['time_limit']
+            ?? ($item['duration']
+            ?? ($item['timing']
+            ?? ($item['temps'] ?? null))));
+
         $questions[] = buildValidatedQuestion(
             $position,
             (string) ($item['type'] ?? ''),
@@ -407,26 +499,50 @@ function parseJsonQuestions(string $rawContent): array
             $item['options'] ?? [],
             $item['correct'] ?? null,
             $item['points'] ?? null,
-            'JSON question #' . ($idx + 1)
+            'JSON question #' . ($idx + 1),
+            $rawImage,
+            $rawTime
         );
     }
 
-    return $questions;
+    return [
+        'questions' => $questions,
+        'global_time_limit_sec' => $globalTimeLimitSec,
+    ];
 }
 
 /**
- * Point d'entrée unifié d'import CSV ou JSON selon l'extension du fichier envoyé.
- *
- * @return array<int, array{position:int,type:string,prompt:string,options:array<int,string>,correct:mixed,points:float}>
+ * Parse un fichier JSON contenant un tableau de questions ou {"questions": [...]}.
  */
-function parseQuestionsFile(string $rawContent, string $filename): array
+function parseJsonQuestions(string $rawContent): array
+{
+    return parseJsonPackage($rawContent)['questions'];
+}
+
+/**
+ * Point d'entrée unifié d'import CSV ou JSON : retourne les questions et l'éventuelle durée globale.
+ *
+ * @return array{questions:array<int, array<string, mixed>>, global_time_limit_sec:?int}
+ */
+function parseQuestionsPackage(string $rawContent, string $filename): array
 {
     $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
     if ($ext === 'json') {
-        return parseJsonQuestions($rawContent);
+        return parseJsonPackage($rawContent);
     }
     if ($ext === 'csv' || $ext === 'txt') {
-        return parseCsvQuestions($rawContent);
+        return [
+            'questions' => parseCsvQuestions($rawContent),
+            'global_time_limit_sec' => null,
+        ];
     }
     throw new InvalidArgumentException('Format de fichier non supporté. Utilisez un fichier .csv (séparateur ;) ou .json.');
+}
+
+/**
+ * Point d'entrée historique retournant uniquement la liste des questions.
+ */
+function parseQuestionsFile(string $rawContent, string $filename): array
+{
+    return parseQuestionsPackage($rawContent, $filename)['questions'];
 }

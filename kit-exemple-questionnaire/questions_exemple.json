@@ -1,0 +1,57 @@
+{
+  "time_limit": 600,
+  "questions": [
+    {
+      "type": "single",
+      "question": "Quelle fonction Excel permet de calculer la moyenne d'une plage de cellules ?",
+      "options": ["SOMME", "MOYENNE", "NB.SI", "RECHERCHEV"],
+      "correct": 2,
+      "points": 2,
+      "time_limit": 45
+    },
+    {
+      "type": "multiple",
+      "question": "Quels éléments permettent de sécuriser un mot de passe robuste ?",
+      "options": [
+        "Contenir au moins 12 caractères",
+        "Être identique sur tous les sites",
+        "Mélanger majuscules, minuscules, chiffres et symboles",
+        "Être enregistré en clair sur le bureau"
+      ],
+      "correct": [1, 3],
+      "points": 2,
+      "time_limit": 60
+    },
+    {
+      "type": "text",
+      "question": "Quel journal français célèbre a pour titre « Le monde » (saisissez le titre complet) ?",
+      "correct": ["Le monde", "Journal Le monde"],
+      "points": 2,
+      "time_limit": 45
+    },
+    {
+      "type": "single",
+      "question": "Dans le tableau croisé dynamique (TCD) ci-dessus, quelle zone sert à regrouper les catégories en lignes ?",
+      "image": "tcd_exemple.png",
+      "options": ["Valeurs", "Filtres", "Lignes", "Colonnes"],
+      "correct": 3,
+      "points": 1.5,
+      "time_limit": 60
+    },
+    {
+      "type": "text",
+      "question": "Quel raccourci clavier illustré ci-dessus permet de copier une sélection sous Windows ?",
+      "image": "raccourci_clavier.jpg",
+      "correct": ["Ctrl+C", "Ctrl C", "CTRL + C"],
+      "points": 1,
+      "time_limit": 30
+    },
+    {
+      "type": "multiple",
+      "question": "Parmi ces formats, lesquels sont adaptés à l'importation de données structurées ?",
+      "options": ["CSV", "JSON", "MP3", "BMP"],
+      "correct": [1, 2],
+      "points": 1.5
+    }
+  ]
+}

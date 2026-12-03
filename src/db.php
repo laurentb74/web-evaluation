@@ -19,6 +19,9 @@ function getDb(): PDO
     if (!is_dir(IMPORTS_DIR)) {
         mkdir(IMPORTS_DIR, 0775, true);
     }
+    if (!is_dir(IMAGES_DIR)) {
+        mkdir(IMAGES_DIR, 0775, true);
+    }
 
     $pdo = new PDO(
         'sqlite:' . DB_PATH,
@@ -57,6 +60,7 @@ function initSchema(PDO $pdo): void
             grace_ms INTEGER NOT NULL DEFAULT 1000,
             shuffle_questions INTEGER NOT NULL DEFAULT 0,
             shuffle_options INTEGER NOT NULL DEFAULT 0,
+            global_time_limit_sec INTEGER NULL DEFAULT NULL,
             is_active INTEGER NOT NULL DEFAULT 1,
             source_filename TEXT NULL,
             created_at TEXT NOT NULL
@@ -70,7 +74,9 @@ function initSchema(PDO $pdo): void
             prompt TEXT NOT NULL,
             options_json TEXT NOT NULL DEFAULT '[]',
             correct_json TEXT NOT NULL,
-            points REAL NOT NULL DEFAULT 1.0
+            points REAL NOT NULL DEFAULT 1.0,
+            image_filename TEXT NULL DEFAULT NULL,
+            time_limit_sec INTEGER NULL DEFAULT NULL
         );
 
         CREATE TABLE IF NOT EXISTS attempts (
@@ -89,6 +95,7 @@ function initSchema(PDO $pdo): void
             target_scale REAL NULL,
             focus_loss_count INTEGER NOT NULL DEFAULT 0,
             started_at TEXT NOT NULL,
+            started_at_ms INTEGER NOT NULL DEFAULT 0,
             submitted_at TEXT NULL,
             UNIQUE (session_id, identity_hash)
         );
@@ -125,4 +132,27 @@ function initSchema(PDO $pdo): void
         CREATE INDEX IF NOT EXISTS idx_focus_attempt ON focus_events(attempt_id, question_id, is_flagged);
         CREATE INDEX IF NOT EXISTS idx_answers_attempt ON attempt_answers(attempt_id);
     SQL);
+
+    // Migrations idempotentes pour bases SQLite existantes
+    ensureColumnExists($pdo, 'sessions', 'global_time_limit_sec', 'INTEGER NULL DEFAULT NULL');
+    ensureColumnExists($pdo, 'questions', 'image_filename', 'TEXT NULL DEFAULT NULL');
+    ensureColumnExists($pdo, 'questions', 'time_limit_sec', 'INTEGER NULL DEFAULT NULL');
+    ensureColumnExists($pdo, 'attempts', 'started_at_ms', 'INTEGER NOT NULL DEFAULT 0');
+}
+
+/**
+ * Ajoute une colonne à une table SQLite existante si elle est absente.
+ */
+function ensureColumnExists(PDO $pdo, string $table, string $column, string $definition): void
+{
+    $stmt = $pdo->query("PRAGMA table_info({$table})");
+    if ($stmt === false) {
+        return;
+    }
+    foreach ($stmt->fetchAll() as $col) {
+        if (($col['name'] ?? '') === $column) {
+            return;
+        }
+    }
+    $pdo->exec("ALTER TABLE {$table} ADD COLUMN {$column} {$definition}");
 }
