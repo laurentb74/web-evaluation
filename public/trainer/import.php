@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/src/bootstrap.php';
 require_once dirname(__DIR__, 2) . '/src/db.php';
 require_once dirname(__DIR__, 2) . '/src/normalize.php';
+require_once dirname(__DIR__, 2) . '/src/zip_package.php';
 require_once dirname(__DIR__, 2) . '/src/auth.php';
 
 requireTrainerAuth();
@@ -66,115 +67,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $formGlobalTimeSec = (int) round((float) $rawGlobalMin * 60);
                 }
 
-                $code = $rawCode !== '' ? sanitizeSessionCode($rawCode) : generateUniqueSessionCode($pdo);
-                if (strlen($code) < 3) {
-                    throw new InvalidArgumentException('Le code session doit contenir au moins 3 caractères alphanumériques.');
-                }
-
-                $dupCheck = $pdo->prepare('SELECT 1 FROM sessions WHERE code = :code LIMIT 1');
-                $dupCheck->execute([':code' => $code]);
-                if ($dupCheck->fetchColumn() !== false) {
-                    throw new InvalidArgumentException("Le code session « {$code} » existe déjà. Choisissez-en un autre ou laissez vide.");
-                }
-
                 if (!isset($_FILES['questions_file']) || !is_array($_FILES['questions_file']) || $_FILES['questions_file']['error'] !== UPLOAD_ERR_OK) {
-                    throw new InvalidArgumentException('Veuillez sélectionner un fichier CSV (;) ou JSON valide à importer.');
+                    throw new InvalidArgumentException('Veuillez sélectionner un fichier CSV (;), JSON ou ZIP All-in-One valide à importer.');
                 }
 
                 $origFilename = basename((string) $_FILES['questions_file']['name']);
                 $tmpPath = (string) $_FILES['questions_file']['tmp_name'];
-                $rawContent = file_get_contents($tmpPath);
-                if ($rawContent === false || trim($rawContent) === '') {
-                    throw new InvalidArgumentException('Le fichier envoyé est vide ou illisible.');
-                }
-
-                $package = parseQuestionsPackage($rawContent, $origFilename);
-                $parsedQuestions = $package['questions'];
-                $globalTimeLimitSec = $formGlobalTimeSec ?? $package['global_time_limit_sec'];
+                $ext = strtolower(pathinfo($origFilename, PATHINFO_EXTENSION));
 
                 $uploadedImages = collectUploadedImages($_FILES['question_images'] ?? null);
-                foreach ($parsedQuestions as $idx => $q) {
-                    if ($q['image'] !== null) {
-                        $lookup = strtolower($q['image']);
-                        if (!isset($uploadedImages[$lookup])) {
-                            throw new InvalidArgumentException(
-                                'Question #' . ($idx + 1) . ' : l\'image « ' . $q['image'] . ' » est référencée dans le fichier mais n\'a pas été sélectionnée dans les images associées.'
-                            );
-                        }
-                        $parsedQuestions[$idx]['image'] = $uploadedImages[$lookup]['name'];
+                if ($ext === 'zip') {
+                    $zipPkg = extractZipPackage($tmpPath);
+                    $parsedQuestions = $zipPkg['questions'];
+                    $globalTimeLimitSec = $formGlobalTimeSec ?? $zipPkg['global_time_limit_sec'];
+                    $archiveSourceName = $zipPkg['source_filename'];
+                    $rawContent = $zipPkg['raw_content'];
+                    $imagesMap = array_merge($zipPkg['images'], $uploadedImages);
+                } else {
+                    $rawContent = file_get_contents($tmpPath);
+                    if ($rawContent === false || trim($rawContent) === '') {
+                        throw new InvalidArgumentException('Le fichier envoyé est vide ou illisible.');
                     }
+                    $package = parseQuestionsPackage($rawContent, $origFilename);
+                    $parsedQuestions = $package['questions'];
+                    $globalTimeLimitSec = $formGlobalTimeSec ?? $package['global_time_limit_sec'];
+                    $archiveSourceName = $origFilename;
+                    $imagesMap = $uploadedImages;
                 }
 
-                // Archivage du fichier source dans data/imports/ pour traçabilité
-                $ext = strtolower(pathinfo($origFilename, PATHINFO_EXTENSION));
-                $archiveName = $code . '_' . date('Ymd_His') . '.' . preg_replace('/[^a-z0-9]/', '', $ext);
-                @file_put_contents(IMPORTS_DIR . '/' . $archiveName, $rawContent);
-
-                // Stockage des images associées dans data/images/<CODE>/
-                if (count($uploadedImages) > 0) {
-                    $sessImgDir = IMAGES_DIR . '/' . $code;
-                    if (!is_dir($sessImgDir) && !mkdir($sessImgDir, 0775, true) && !is_dir($sessImgDir)) {
-                        throw new RuntimeException('Impossible de créer le répertoire des images de la session.');
-                    }
-                    foreach ($uploadedImages as $imgInfo) {
-                        $dest = $sessImgDir . '/' . $imgInfo['name'];
-                        if (!move_uploaded_file($imgInfo['tmp'], $dest) && !copy($imgInfo['tmp'], $dest)) {
-                            deleteSessionImagesDir($code);
-                            throw new RuntimeException('Impossible d\'enregistrer l\'image « ' . $imgInfo['name'] . ' ».');
-                        }
-                    }
-                }
-
-                $pdo->exec('BEGIN IMMEDIATE');
-                $inTx = true;
-                try {
-                    $insSess = $pdo->prepare(
-                        'INSERT INTO sessions (code, title, penalty_mode, target_scale, grace_ms, shuffle_questions, shuffle_options, global_time_limit_sec, is_active, source_filename, created_at)
-                         VALUES (:code, :title, :penalty_mode, :target_scale, :grace_ms, :shuffle_q, :shuffle_o, :global_time, 1, :source_file, :created_at)'
-                    );
-                    $insSess->execute([
-                        ':code' => $code,
-                        ':title' => $title,
-                        ':penalty_mode' => $penaltyMode,
-                        ':target_scale' => $targetScale,
-                        ':grace_ms' => $graceMs,
-                        ':shuffle_q' => $shuffleQuestions,
-                        ':shuffle_o' => $shuffleOptions,
-                        ':global_time' => $globalTimeLimitSec,
-                        ':source_file' => $origFilename,
-                        ':created_at' => nowIso(),
-                    ]);
-                    $sessionId = (int) $pdo->lastInsertId();
-
-                    $insQ = $pdo->prepare(
-                        'INSERT INTO questions (session_id, position, type, prompt, options_json, correct_json, points, image_filename, time_limit_sec)
-                         VALUES (:sid, :pos, :type, :prompt, :opts, :correct, :pts, :img, :tlim)'
-                    );
-                    foreach ($parsedQuestions as $q) {
-                        $insQ->execute([
-                            ':sid' => $sessionId,
-                            ':pos' => $q['position'],
-                            ':type' => $q['type'],
-                            ':prompt' => $q['prompt'],
-                            ':opts' => json_encode($q['options'], JSON_UNESCAPED_UNICODE),
-                            ':correct' => json_encode($q['correct'], JSON_UNESCAPED_UNICODE),
-                            ':pts' => $q['points'],
-                            ':img' => $q['image'],
-                            ':tlim' => $q['time_limit_sec'],
-                        ]);
-                    }
-                    $pdo->exec('COMMIT');
-                    $inTx = false;
-                } catch (Throwable $e) {
-                    if ($inTx) {
-                        try {
-                            $pdo->exec('ROLLBACK');
-                        } catch (Throwable) {
-                        }
-                    }
-                    deleteSessionImagesDir($code);
-                    throw $e;
-                }
+                $code = persistNewSession(
+                    $pdo,
+                    $title,
+                    $rawCode,
+                    $penaltyMode,
+                    $targetScale,
+                    $graceMs,
+                    $shuffleQuestions,
+                    $shuffleOptions,
+                    $globalTimeLimitSec,
+                    $archiveSourceName,
+                    $rawContent,
+                    $parsedQuestions,
+                    $imagesMap
+                );
 
                 header('Location: /trainer/import.php?session=' . rawurlencode($code) . '&msg=created');
                 exit;
@@ -309,30 +244,6 @@ function collectUploadedImages(mixed $filesInput): array
 
     return $result;
 }
-
-/**
- * Supprime le dossier d'images d'une session lors de la purge RGPD.
- */
-function deleteSessionImagesDir(string $sessionCode): void
-{
-    if ($sessionCode === '') {
-        return;
-    }
-    $dir = IMAGES_DIR . '/' . $sessionCode;
-    if (!is_dir($dir)) {
-        return;
-    }
-    $items = @scandir($dir);
-    if (is_array($items)) {
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-            @unlink($dir . '/' . $item);
-        }
-    }
-    @rmdir($dir);
-}
 ?>
 <!DOCTYPE html>
 <html lang="fr">
@@ -349,6 +260,7 @@ function deleteSessionImagesDir(string $sessionCode): void
       <span>site WEB d'éval — Administration formateur</span>
     </div>
     <div class="actions-inline">
+      <a class="btn btn-primary btn-sm" href="/trainer/editor.php">Éditeur de QCM</a>
       <a class="btn btn-secondary btn-sm" href="/index.php">Vue élève</a>
       <form method="post" action="/trainer/logout.php" style="margin:0;">
         <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
@@ -375,7 +287,7 @@ function deleteSessionImagesDir(string $sessionCode): void
       <!-- Formulaire création de session & import CSV/JSON -->
       <section class="card no-print">
         <h1 class="card-title">Nouvelle session &amp; import de questions</h1>
-        <p class="muted">Importez un fichier <strong>CSV</strong> (séparateur <code>;</code>, UTF-8) ou <strong>JSON</strong> pour générer immédiatement le QR code d'évaluation.</p>
+        <p class="muted">Importez un fichier <strong>CSV</strong> (<code>;</code>, UTF-8), <strong>JSON</strong> ou un pack <strong>ZIP All-in-One</strong> (questionnaire + images) pour générer le QR code.</p>
 
         <form method="post" action="/trainer/import.php" enctype="multipart/form-data" style="margin-top: 14px;">
           <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
@@ -435,10 +347,10 @@ function deleteSessionImagesDir(string $sessionCode): void
           </div>
 
           <div class="form-group">
-            <label class="form-label" for="questions_file">Fichier de questions (.csv ou .json) *</label>
-            <input class="input" type="file" id="questions_file" name="questions_file" accept=".csv,.json,.txt" required style="padding-top: 9px;">
+            <label class="form-label" for="questions_file">Fichier de questions (.csv, .json ou .zip All-in-One) *</label>
+            <input class="input" type="file" id="questions_file" name="questions_file" accept=".csv,.json,.txt,.zip" required style="padding-top: 9px;">
             <span class="form-hint">
-              CSV attendu : <code>type;question;options;correct;points;image;time_limit</code> (colonnes <code>points</code>, <code>image</code> et <code>time_limit</code> en secondes optionnelles).
+              CSV attendu : <code>type;question;options;correct;points;image;time_limit</code>. Un fichier <code>.zip</code> peut contenir directement le CSV/JSON et ses images.
             </span>
           </div>
 

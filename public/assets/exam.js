@@ -363,14 +363,16 @@
     return mm + ':' + ss;
   }
 
-  function applyTimerBadgeState(el, remainingSec) {
+  function applyTimerBadgeState(el, remainingSec, totalSec) {
     if (!el) {
       return;
     }
     el.classList.remove('is-warning', 'is-danger');
-    if (remainingSec <= 15) {
+    var dangerThreshold = totalSec && totalSec <= 30 ? Math.max(5, Math.floor(totalSec * 0.25)) : 15;
+    var warningThreshold = totalSec && totalSec <= 60 ? Math.max(10, Math.floor(totalSec * 0.5)) : 60;
+    if (remainingSec <= dangerThreshold) {
       el.classList.add('is-danger');
-    } else if (remainingSec <= 60) {
+    } else if (remainingSec <= warningThreshold) {
       el.classList.add('is-warning');
     }
   }
@@ -394,13 +396,15 @@
 
   function updateTimersUI() {
     if (globalTimerBadge && globalDeadlineMs > 0) {
-      var gRemSec = Math.max(0, Math.ceil((globalDeadlineMs - Date.now()) / 1000));
-      globalTimerBadge.textContent = '⏱ ' + formatTimer(gRemSec);
-      applyTimerBadgeState(globalTimerBadge, gRemSec);
+      var gRemMs = Math.max(0, globalDeadlineMs - Date.now());
+      var gRemSec = Math.max(0, Math.ceil(gRemMs / 1000));
+      globalTimerBadge.textContent = '⏱ Global : ' + formatTimer(gRemSec) + ' / ' + formatTimer(globalTimeLimitSec);
+      applyTimerBadgeState(globalTimerBadge, gRemSec, globalTimeLimitSec);
     }
     questionIds.forEach(function (qid) {
       var key = String(qid);
-      if (questionTimeLimits[key] > 0) {
+      var totalSec = Number(questionTimeLimits[key] || 0);
+      if (totalSec > 0) {
         var badge = document.querySelector('.question-timer-badge[data-qid="' + qid + '"]');
         if (badge) {
           if (expiredQuestions[key]) {
@@ -408,13 +412,23 @@
             badge.classList.remove('is-warning');
             badge.classList.add('is-danger');
           } else {
-            var qRemSec = Math.max(0, Math.ceil((questionRemainingMs[key] || 0) / 1000));
-            badge.textContent = '⏱ ' + formatTimer(qRemSec);
-            applyTimerBadgeState(badge, qRemSec);
+            var remMs = Math.max(0, questionRemainingMs[key] || 0);
+            var qRemSec = Math.max(0, Math.ceil(remMs / 1000));
+            badge.textContent = '⏱ ' + formatTimer(qRemSec) + ' / ' + formatTimer(totalSec);
+            applyTimerBadgeState(badge, qRemSec, totalSec);
           }
         }
       }
     });
+  }
+
+  function findFirstNonExpiredIndex() {
+    for (var i = 0; i < questionIds.length; i++) {
+      if (!expiredQuestions[String(questionIds[i])]) {
+        return i;
+      }
+    }
+    return -1;
   }
 
   function areAllQuestionsExpired() {
@@ -459,6 +473,13 @@
           }
           if (currentIndex < questionIds.length - 1) {
             currentIndex++;
+            renderStep();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            return;
+          }
+          var nextOpenIdx = findFirstNonExpiredIndex();
+          if (nextOpenIdx !== -1 && nextOpenIdx !== currentIndex) {
+            currentIndex = nextOpenIdx;
             renderStep();
             window.scrollTo({ top: 0, behavior: 'smooth' });
             return;

@@ -688,3 +688,105 @@ tr:last-child td {
     background: #fff;
   }
 }
+
+/* Éditeur de QCM (/trainer/editor.php) */
+.editor-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.editor-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-self: flex-end;
+  padding-bottom: 6px;
+}
+
+.editor-questions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.editor-question-card {
+  border-left: 4px solid var(--primary);
+}
+
+.editor-q-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.editor-type-select {
+  width: auto;
+  min-width: 210px;
+  padding: 6px 10px;
+  font-size: 0.9rem;
+}
+
+.editor-options-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.editor-option-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.editor-option-row input[type="radio"],
+.editor-option-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.editor-image-box {
+  background: #f8fafc;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+}
+
+.editor-image-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.editor-image-controls .input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.editor-img-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+.editor-img-preview img {
+  max-height: 64px;
+  max-width: 120px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #fff;
+  object-fit: contain;
+}

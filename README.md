@@ -10,32 +10,35 @@ Application web d'évaluation en ligne mobile-first conteneurisée (**Nginx + PH
 .
 ├── .env.example                 # Variables de configuration (port, mot de passe formateur, tolérance anti-triche)
 ├── .gitignore
-├── Dockerfile                   # PHP 8.3-FPM Alpine + pdo_sqlite, intl (Normalizer), opcache
+├── Dockerfile                   # PHP 8.3-FPM Alpine + pdo_sqlite, intl (Normalizer), zip (ZipArchive), opcache
 ├── docker-compose.yml           # Services nginx + php + réseau interne + volume persistant ./data
-├── questions_exemple.csv        # Jeu de questions CSV (;) prêt à importer
-├── questions_exemple.json       # Jeu de questions JSON prêt à importer
+├── kit-exemple-questionnaire/   # Exemples prêts à importer (CSV, JSON, image associée)
 ├── nginx/
 │   └── default.conf             # Configuration Nginx (root public/, sécurité, reverse proxy headers)
-├── data/                        # Volume persistant SQLite (eval.sqlite) et archives d'imports
+├── data/                        # Volume persistant SQLite (eval.sqlite), archives d'imports et images
 ├── src/                         # Logique PHP hors webroot (jamais exposée en HTTP)
 │   ├── auth.php                 # Authentification /trainer + CSRF + limitation brute-force
 │   ├── bootstrap.php            # Configuration, helpers URL reverse proxy, protection XSS e()
 │   ├── db.php                   # Connexion PDO SQLite (WAL + busy_timeout) et schéma
 │   ├── grading.php              # Événements focus et moteur de correction sécurisée côté serveur
-│   └── normalize.php            # normalizeTextAnswer() (accents/espaces) + parseurs CSV / JSON
+│   ├── normalize.php            # normalizeTextAnswer() (accents/espaces) + parseurs CSV / JSON
+│   └── zip_package.php          # Export CSV/ZIP All-in-One, extraction ZIP et création de session
 └── public/                      # Webroot Nginx
     ├── index.php                # Accueil élève (code session) et lien espace formateur
-    ├── exam.php                 # Parcours élève mobile-first (Nom+Prénom, 1 question/écran, confirmation simple)
+    ├── exam.php                 # Parcours élève mobile-first (Nom+Prénom, 1 question/écran, chronos)
+    ├── image.php                # Service sécurisé des images de session
     ├── api/
     │   ├── log_event.php        # Enregistrement des pertes et retours de focus
     │   └── submit_exam.php      # Réception et correction serveur de la copie
     ├── trainer/
     │   ├── login.php            # Connexion formateur
     │   ├── logout.php           # Déconnexion formateur
-    │   ├── import.php           # Création session, import CSV/JSON, QR code local, suivi copies & purge RGPD
+    │   ├── import.php           # Création session, import CSV/JSON/ZIP, QR code local, suivi & purge RGPD
+    │   ├── editor.php           # Éditeur de QCM visuel (export CSV / ZIP All-in-One / création directe)
     │   └── export.php           # Export bilan CSV UTF-8 avec BOM (;) pour Microsoft Excel
     └── assets/
-        ├── exam.js              # Capteurs visibilitychange/blur/pagehide, sendBeacon/fetch, brouillon local
+        ├── editor.js            # Logique interactive de l'éditeur de QCM (/trainer/editor.php)
+        ├── exam.js              # Capteurs anti-triche, chronos question/global, brouillon local
         ├── qrcode.min.js        # Générateur QR code local autonome sans CDN externe
         └── style.css            # Design responsive mobile-first + feuille d'impression QR code
 ```
@@ -121,6 +124,10 @@ Vous pouvez également définir une durée globale (en secondes) à la racine et
   ]
 }
 ```
+
+### ZIP All-in-One & Éditeur de QCM
+- Un **éditeur de QCM** est disponible dans `/trainer/editor.php` (accessible depuis l'espace formateur) pour construire un questionnaire question par question (avec images et temps par question), recharger un fichier existant, télécharger le CSV ou un pack **ZIP All-in-One** (`questions.csv` + images), ou créer directement la session.
+- L'import dans `/trainer/import.php` accepte directement un fichier `.zip` All-in-One contenant un fichier `.csv` ou `.json` et ses images associées.
 
 ---
 

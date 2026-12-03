@@ -1,5 +1,5 @@
 # Image PHP 8.3-FPM Alpine pour "site WEB d'éval"
-# Inclut SQLite (pdo_sqlite), Intl (Normalizer pour accents UTF-8), mbstring et OPcache
+# Inclut SQLite (pdo_sqlite), Intl (Normalizer pour accents UTF-8), Zip (ZipArchive), mbstring et OPcache
 FROM php:8.3-fpm-alpine
 
 # Dépendances système (runtime + compilation temporaire)
@@ -7,17 +7,22 @@ RUN set -eux; \
     apk add --no-cache \
         icu-libs \
         icu-data-full \
+        libzip \
         sqlite-libs \
         tzdata; \
     apk add --no-cache --virtual .build-deps \
         $PHPIZE_DEPS \
         icu-dev \
+        libzip-dev \
         sqlite-dev; \
     if ! php -m | grep -qi '^intl$'; then \
         docker-php-ext-install -j"$(nproc)" intl; \
     fi; \
     if ! php -m | grep -qi '^pdo_sqlite$'; then \
         docker-php-ext-install -j"$(nproc)" pdo_sqlite; \
+    fi; \
+    if ! php -m | grep -qi '^zip$'; then \
+        docker-php-ext-install -j"$(nproc)" zip; \
     fi; \
     if ! php -m | grep -qi '^opcache$'; then \
         docker-php-ext-install -j"$(nproc)" opcache; \

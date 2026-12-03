@@ -199,7 +199,7 @@ $penaltyMode = $session !== null ? (string) $session['penalty_mode'] : 'question
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title><?= $session ? e($session['title']) . ' — site WEB d\'éval' : 'Évaluation — site WEB d\'éval' ?></title>
-  <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/style.css?v=<?= (int) @filemtime(__DIR__ . '/assets/style.css') ?>">
 </head>
 <body>
 <?php if ($session === null): ?>
@@ -478,7 +478,7 @@ $penaltyMode = $session !== null ? (string) $session['penalty_mode'] : 'question
       'logUrl' => '/api/log_event.php',
       'submitUrl' => '/api/submit_exam.php',
   ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?></script>
-  <script src="/assets/exam.js" defer></script>
+  <script src="/assets/exam.js?v=<?= (int) @filemtime(__DIR__ . '/assets/exam.js') ?>" defer></script>
 <?php endif; ?>
 </body>
 </html>
